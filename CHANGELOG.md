@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Show up to six ranked suggestions while typing. Show all expands the scrollable app list; arrow keys select and Tab completes.
+- Use thin monochrome scrollbars for suggestions, Recent, and Quick Access.
 
 ## 0.2.0
 

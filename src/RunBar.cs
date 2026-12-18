@@ -341,6 +341,7 @@ sealed class Palette : Window {
 
         suggestion=Surface(9,"#EC303030","#E6222222");suggestion.Margin=new Thickness(0,6,0,0);suggestion.Visibility=Visibility.Collapsed;
         var resultContent=new StackPanel{Margin=new Thickness(8,5,8,4)};
+        UseCompactScroll(resultScroll);
         resultScroll.Content=resultRows;resultScroll.MaxHeight=145;resultScroll.CanContentScroll=false;resultScroll.Focusable=false;
         resultScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         resultScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
@@ -389,6 +390,56 @@ sealed class Palette : Window {
         Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(!closing){e.Cancel=true;Hide();}};
         Closed+=delegate{if(registered&&native!=null)UnregisterHotKey(native.Handle,HotkeyId);tray.Dispose();if(ownIcon!=null)ownIcon.Dispose();Application.Current.Shutdown();};
     }
+    // Scope this template to these vertical viewers rather than changing Windows or WPF defaults.
+    static readonly Style CompactScrollbar=(Style)System.Windows.Markup.XamlReader.Parse(@"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type ScrollBar}'>
+  <Setter Property='Width' Value='9'/>
+  <Setter Property='MinWidth' Value='9'/>
+  <Setter Property='Margin' Value='3,0,0,0'/>
+  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='{x:Type ScrollBar}'>
+        <Grid Background='Transparent'>
+          <Border Width='3' CornerRadius='1.5' Background='#18FFFFFF' IsHitTestVisible='False'/>
+          <Track x:Name='PART_Track' IsDirectionReversed='True' Orientation='Vertical'>
+            <Track.Resources>
+              <Style TargetType='{x:Type RepeatButton}'>
+                <Setter Property='Focusable' Value='False'/>
+                <Setter Property='Template'>
+                  <Setter.Value>
+                    <ControlTemplate TargetType='{x:Type RepeatButton}'><Border Background='Transparent'/></ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </Track.Resources>
+            <Track.DecreaseRepeatButton><RepeatButton Command='{x:Static ScrollBar.PageUpCommand}'/></Track.DecreaseRepeatButton>
+            <Track.IncreaseRepeatButton><RepeatButton Command='{x:Static ScrollBar.PageDownCommand}'/></Track.IncreaseRepeatButton>
+            <Track.Thumb>
+              <Thumb MinHeight='18' Cursor='Hand'>
+                <Thumb.Template>
+                  <ControlTemplate TargetType='{x:Type Thumb}'>
+                    <Grid Background='Transparent'>
+                      <Border x:Name='Grip' Width='4' CornerRadius='2' Background='#64FFFFFF'/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Grip' Property='Background' Value='#A6FFFFFF'/><Setter TargetName='Grip' Property='Width' Value='5'/></Trigger>
+                      <Trigger Property='IsDragging' Value='True'><Setter TargetName='Grip' Property='Background' Value='#D4FFFFFF'/><Setter TargetName='Grip' Property='Width' Value='5'/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>");
+    static void UseCompactScroll(ScrollViewer viewer){
+        viewer.Resources[typeof(ScrollBar)]=CompactScrollbar;
+    }
     Border Card(string title,StackPanel body){
         var b=Surface(10,"#E5303030","#DF1B1B1B");
         b.Padding=new Thickness(9,7,9,6);b.MinHeight=57;
@@ -396,6 +447,7 @@ sealed class Palette : Window {
         var caption=Label(title,12,"#FFE7E7E7");caption.FontWeight=FontWeights.SemiBold;caption.Margin=new Thickness(3,0,0,6);
                 var scroll=new ScrollViewer{Content=body,MaxHeight=101,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,CanContentScroll=false,Focusable=false};
+        UseCompactScroll(scroll);
         box.Children.Add(caption);box.Children.Add(scroll);b.Child=box;return b;
     }
     void Fill(StackPanel panel,List<History.Entry> entries,bool top){
