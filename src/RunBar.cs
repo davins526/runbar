@@ -184,6 +184,28 @@ static class History {
         }
         return ranked;
     }
+    static int Score(string candidate,string query){
+        if(candidate.Equals(query,StringComparison.OrdinalIgnoreCase))return 0;
+        if(candidate.StartsWith(query,StringComparison.OrdinalIgnoreCase))return 1;
+        if(candidate.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0)return 2;
+        string compact=new string(candidate.Where(Char.IsLetterOrDigit).ToArray());
+        string needle=new string(query.Where(Char.IsLetterOrDigit).ToArray());
+        if(needle.Length>0&&compact.StartsWith(needle,StringComparison.OrdinalIgnoreCase))return 3;
+        return 9;
+    }
+    internal static List<string> Suggestions(string typed,bool all){
+        typed=(typed??"").TrimStart();
+        string prefix=typed.StartsWith("run ",StringComparison.OrdinalIgnoreCase)?"run ":"";
+        string query=typed.Substring(prefix.Length).Trim();
+        if(query.Length==0&&!all)return new List<string>();
+        var installed=names.Concat(AppCatalog.All().Select(e=>e.Name)).Distinct(StringComparer.OrdinalIgnoreCase);
+        var options=(query.Length==0?installed:installed.Concat(new[]{"list","shutdown","exit"})).Distinct(StringComparer.OrdinalIgnoreCase);
+        var found=options.Select(n=>new {Name=n,Rank=query.Length==0?9:Score(n,query)})
+            .Where(x=>all?x.Rank<9||installed.Contains(x.Name,StringComparer.OrdinalIgnoreCase):x.Rank<9)
+            .OrderBy(x=>x.Rank).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase)
+            .Select(x=>prefix+x.Name);
+        return (all?found:found.Take(6)).ToList();
+    }
     internal static string Suggest(string typed){
         if(String.IsNullOrWhiteSpace(typed))return null;
         typed=typed.ToLowerInvariant();
@@ -203,6 +225,7 @@ static class History {
         h=Push(h,h[0]);
         ok=ok&&h.Count==10&&h[0]=="x11"&&h[1]=="x11"&&h[9]=="x3";
         string n;ok=ok&&Suggest("herm")=="hermes"&&Commands.Parse("1c",out n)&&n=="1c"&&Commands.Parse("run hermes",out n)&&n=="hermes";
+        ok=ok&&Suggestions("o",false).Count<=6&&Suggestions("herm",false).FirstOrDefault()=="hermes"&&Suggestions("",true).Count>6;
         var q=Quick(a);var many=Enumerable.Range(0,15).Select(i=>new Entry{Name="t"+i,Count=i,Last=i}).ToList();
         ok=ok&&q.Count==8&&q[0].Name=="hermes"&&q.Skip(2).All(e=>e.Count==0)&&q.Select(e=>e.Name).Distinct().Count()==8&&Order(many,false).Count==10;
         Console.WriteLine(ok?"PASS: recent, frequent and suggested lists, completion and history":"FAIL");return ok;
@@ -251,12 +274,20 @@ sealed class Palette : Window {
         return new FontFamily("Consolas");
     }
     readonly TextBox input=new TextBox();
-    readonly TextBlock placeholder=new TextBlock(),ghost=new TextBlock(),tabHint=new TextBlock();
+    readonly TextBlock placeholder=new TextBlock();
+    readonly StackPanel resultRows=new StackPanel();
+    readonly ScrollViewer resultScroll=new ScrollViewer();
+    readonly TextBlock moreLabel=new TextBlock();
+    readonly Button moreButton;
+    readonly List<Border> rowTiles=new List<Border>();
+    List<string> options=new List<string>();
+    int selectedOption=0;
+    bool expandedOptions, usingOption, movedSelection;
     readonly Border suggestion;
     readonly StackPanel recent=new StackPanel(),frequent=new StackPanel();
     readonly Forms.NotifyIcon tray=new Forms.NotifyIcon();
     System.Drawing.Icon ownIcon;
-    string candidate, hotkey="Tray only";
+    string hotkey="Tray only";
     readonly StackPanel bodyRoot;
     readonly TranslateTransform slide=new TranslateTransform();
     List<string> scrollHistory=new List<string>();
@@ -308,26 +339,37 @@ sealed class Palette : Window {
         var submit=Wrap(dot,"Run command");submit.Height=40;submit.ToolTip="Run command";submit.Click+=delegate{Submit();};
         Grid.SetColumn(submit,1);row.Children.Add(submit);main.Child=row;root.Children.Add(main);
 
-        suggestion=Surface(9,"#EC333333","#E6242424");suggestion.Margin=new Thickness(0,6,0,0);suggestion.Height=30;suggestion.Visibility=Visibility.Collapsed;
-        var sg=new DockPanel{Margin=new Thickness(14,0,14,0)};
-        ghost.FontSize=12;ghost.FontFamily=UiFont;ghost.Foreground=ColorOf("#FFF3F3F3");ghost.VerticalAlignment=VerticalAlignment.Center;
-        tabHint.Text="Tab to complete";tabHint.FontSize=11;tabHint.Foreground=ColorOf("#FFCECECE");tabHint.VerticalAlignment=VerticalAlignment.Center;
-        DockPanel.SetDock(tabHint,Dock.Right);sg.Children.Add(tabHint);sg.Children.Add(ghost);suggestion.Child=sg;
-        suggestion.MouseLeftButtonUp+=delegate{Complete();input.Focus();};suggestion.Cursor=Cursors.Hand;
-        root.Children.Add(suggestion);
-
+        suggestion=Surface(9,"#EC303030","#E6222222");suggestion.Margin=new Thickness(0,6,0,0);suggestion.Visibility=Visibility.Collapsed;
+        var resultContent=new StackPanel{Margin=new Thickness(8,5,8,4)};
+        resultScroll.Content=resultRows;resultScroll.MaxHeight=145;resultScroll.CanContentScroll=false;resultScroll.Focusable=false;
+        resultScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        resultScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+        resultContent.Children.Add(resultScroll);
+        var footer=new DockPanel{Margin=new Thickness(3,3,3,0)};
+        moreLabel.Text="Show all";moreLabel.FontSize=11;moreLabel.Foreground=ColorOf("#FFE9E9E9");
+        var footerBox=Box(moreLabel,5,"#14FFFFFF");footerBox.Padding=new Thickness(7,3,7,3);
+        moreButton=Wrap(footerBox,"Show all");moreButton.Click+=delegate{ToggleAll();};
+        DockPanel.SetDock(moreButton,Dock.Right);footer.Children.Add(moreButton);
+        var keyHint=Label("\u2191\u2193 Select  \u00b7  Tab Complete",10,"#FFBFBFBF");
+        footer.Children.Add(keyHint);resultContent.Children.Add(footer);
+        suggestion.Child=resultContent;root.Children.Add(suggestion);
         var cards=new Grid{Margin=new Thickness(0,9,0,0)};
         cards.ColumnDefinitions.Add(new ColumnDefinition());cards.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(9)});cards.ColumnDefinitions.Add(new ColumnDefinition());
         var left=Card("Recent",recent);var right=Card("Quick Access",frequent);
         Grid.SetColumn(left,0);Grid.SetColumn(right,2);cards.Children.Add(left);cards.Children.Add(right);root.Children.Add(cards);
         bodyRoot=root;root.RenderTransform=slide;Content=root;
-        input.TextChanged+=delegate{if(!pickingHistory){historyIndex=-1;draft="";}RefreshHint();};
+        input.TextChanged+=delegate{
+            if(!pickingHistory){historyIndex=-1;draft="";}
+            if(!usingOption){selectedOption=0;movedSelection=false;resultScroll.ScrollToTop();}
+            RefreshHint();
+        };
         PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
             if(e.Key==Key.Escape){e.Handled=true;Hide();}
             else if(e.Key==Key.Enter){e.Handled=true;Submit();}
-            else if(e.Key==Key.Tab&&candidate!=null&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;Complete();}
-            else if(e.Key==Key.Up&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;StepHistory(1);}
-            else if(e.Key==Key.Down&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;StepHistory(-1);}
+            else if(e.Key==Key.Tab&&options.Count>0&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;Complete();}
+            else if(e.Key==Key.Down&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;ToggleAll();}
+            else if(e.Key==Key.Up&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;if(options.Count>0&&!pickingHistory&&historyIndex<0)MoveOption(-1);else StepHistory(1);}
+            else if(e.Key==Key.Down&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;if(options.Count>0&&!pickingHistory&&historyIndex<0)MoveOption(1);else StepHistory(-1);}
         };
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("Show RunBar",null,delegate{Reveal();});
         menu.Items.Add("Exit",null,delegate{closing=true;Close();});
@@ -413,17 +455,53 @@ sealed class Palette : Window {
         bodyRoot.BeginAnimation(UIElement.OpacityProperty,Motion(0.45,1,120));
         slide.BeginAnimation(TranslateTransform.YProperty,Motion(-4,0,135));
     }
+    void Highlight(){
+        for(int i=0;i<rowTiles.Count;i++)rowTiles[i].Background=ColorOf(i==selectedOption?"#41FFFFFF":"#10FFFFFF");
+    }
+    void ToggleAll(){
+        expandedOptions=!expandedOptions;selectedOption=0;movedSelection=false;resultScroll.ScrollToTop();RefreshHint();input.Focus();
+    }
+    void MoveOption(int delta){
+        if(options.Count==0)return;
+        if(!movedSelection&&delta<0)selectedOption=options.Count-1;
+        else selectedOption=(selectedOption+delta+options.Count)%options.Count;
+        movedSelection=true;Highlight();rowTiles[selectedOption].BringIntoView();
+    }
     void RefreshHint(){
         placeholder.Text="Type an app name\u2026";placeholder.Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
-        bool wasShown=suggestion.Visibility==Visibility.Visible;candidate=History.Suggest(input.Text);ghost.Text=candidate??"";
-        suggestion.Visibility=candidate==null?Visibility.Collapsed:Visibility.Visible;
-        if(candidate!=null&&!wasShown&&SystemParameters.ClientAreaAnimation)suggestion.BeginAnimation(UIElement.OpacityProperty,Motion(0.45,1,100));
+        bool wasShown=suggestion.Visibility==Visibility.Visible;
+        options=History.Suggestions(input.Text,expandedOptions);
+        selectedOption=Math.Min(selectedOption,Math.Max(0,options.Count-1));
+        resultRows.Children.Clear();rowTiles.Clear();
+        for(int i=0;i<options.Count;i++){
+            int index=i;
+            var text=Label(options[i],12,"#FFF3F3F3");text.Margin=new Thickness(8,0,8,0);
+            var tile=Box(text,5,"#10FFFFFF");tile.Height=22;tile.Margin=new Thickness(0,0,0,2);
+            var pick=Wrap(tile,options[i]);
+            pick.Click+=delegate{selectedOption=index;Complete();input.Focus();};
+            rowTiles.Add(tile);resultRows.Children.Add(pick);
+        }
+        if(options.Count==0&&input.Text.Trim().Length>0){
+            var empty=Label("No matching apps",11,"#FFBFBFBF");empty.Margin=new Thickness(6,3,4,3);
+            resultRows.Children.Add(empty);
+        }
+        resultScroll.MaxHeight=expandedOptions?216:145;
+        moreLabel.Text=expandedOptions?"Show less":"Show all";
+        AutomationProperties.SetName(moreButton,moreLabel.Text);
+        Highlight();
+        suggestion.Visibility=(input.Text.Trim().Length>0||expandedOptions)?Visibility.Visible:Visibility.Collapsed;
+        if(suggestion.Visibility==Visibility.Visible&&!wasShown&&SystemParameters.ClientAreaAnimation)suggestion.BeginAnimation(UIElement.OpacityProperty,Motion(0.45,1,100));
     }
     void Complete(){
-        if(candidate==null)return;input.Text=candidate;input.CaretIndex=input.Text.Length;
+        if(options.Count==0)return;
+        string choice=options[selectedOption];
+        usingOption=true;
+        try{expandedOptions=false;input.Text=choice;input.CaretIndex=input.Text.Length;selectedOption=0;movedSelection=false;}
+        finally{usingOption=false;}
+        RefreshHint();
     }
     void Submit(){
-        string raw=input.Text.Trim();
+        string raw=movedSelection&&options.Count>0?options[selectedOption]:input.Text.Trim();
         if(raw.Equals("exit",StringComparison.OrdinalIgnoreCase)){Hide();return;}
         if(raw.Equals("shutdown",StringComparison.OrdinalIgnoreCase)){Execute("shutdown");return;}
         string name;if(!Commands.Parse(raw,out name)){Status("Try hermes or list.");return;}Execute(name);
@@ -442,7 +520,7 @@ sealed class Palette : Window {
         uint stamp=InputStamp();bool keep=IsActive;
         string msg;bool ok=Commands.Execute(name,false,out msg,keep);
         if(!ok||msg.Length!=0){Status(msg);return;}
-        historyIndex=-1;draft="";input.Clear();RefreshHint();
+        historyIndex=-1;draft="";expandedOptions=false;movedSelection=false;input.Clear();RefreshHint();
         var updated=History.Read();Fill(recent,History.Order(updated,false),false);Fill(frequent,History.Quick(updated),true);if(keep)KeepInputFocus(stamp);
     }
     void Status(string message){
@@ -458,7 +536,7 @@ sealed class Palette : Window {
     public void Reveal(){RefreshApps();
         var e=History.Read();
         Fill(recent,History.Order(e,false),false);Fill(frequent,History.Quick(e),true);
-        historyIndex=-1;draft="";input.Clear();RefreshHint();
+        historyIndex=-1;draft="";expandedOptions=false;movedSelection=false;input.Clear();RefreshHint();
         Show();Top=SystemParameters.WorkArea.Top+42;
         Left=SystemParameters.WorkArea.Left+(SystemParameters.WorkArea.Width-Width)/2;
         Activate();if(native!=null){

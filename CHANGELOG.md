@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show up to six ranked suggestions while typing. Show all expands the scrollable app list; arrow keys select and Tab completes.
+
 ## 0.2.0
 
 - Discover desktop and packaged apps from the Windows Start menu and complete their names with Tab.

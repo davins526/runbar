@@ -21,7 +21,7 @@ RunBar is a small Windows command palette for opening apps without reaching for 
 | **Esc** or `exit` | Hide the palette |
 | `shutdown` | Ask for confirmation before a normal Windows shutdown |
 
-RunBar finds apps by name from the Windows Start menu (supported local executable shortcuts and packaged apps). The palette stays open with a cleared field after launch and briefly restores typing focus if an app takes it, unless you interact with another window. Use Tab to complete a suggestion. The CLI can list discovered apps with run.exe --apps.
+RunBar finds apps by name from the Windows Start menu (supported local executable shortcuts and packaged apps). The palette stays open with a cleared field after launch and briefly restores typing focus if an app takes it, unless you interact with another window. The palette shows up to six matching suggestions. Choose **Show all** to browse the full app list. Use **Up/Down** to select and **Tab** to complete without launching. The CLI can list discovered apps with run.exe --apps.
 
 **Recent** lists up to 10 distinct destinations. **Quick Access** ranks frequent commands and marks suggestions separately. The ZIP also includes `run.exe` for PowerShell: `.\run.exe list` or `.\run.exe vscode`.
 
