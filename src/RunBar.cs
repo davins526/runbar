@@ -17,6 +17,9 @@ using System.Windows.Media.Animation;
 using Ellipse = System.Windows.Shapes.Ellipse;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
+[assembly:System.Reflection.AssemblyTitle("RunBar")]
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.2.0.0")]
 
 static class Commands {
     sealed class Target {
@@ -27,19 +30,20 @@ static class Commands {
     static readonly string hermes = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"hermes\hermes-agent\apps\desktop\release\win-unpacked\Hermes.exe");
     static readonly string code = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft VS Code", "Code.exe");
     static readonly string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+    static Target Native(string p) { return new Target(p,"",p,Path.GetDirectoryName(p)); }
     static Target App(string id) { return new Target(explorer,"shell:AppsFolder\\"+id,explorer); }
     static readonly Dictionary<string,Target> Targets = new Dictionary<string,Target>(StringComparer.OrdinalIgnoreCase) {
         {"chatgpt", App("OpenAI.Codex_2p2nqsd0c76g0!App")},
         {"hermes", new Target(hermes,"",hermes,Path.GetDirectoryName(hermes))},
         {"terminal", App("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App")},
-        {"lmstudio", App("ai.elementlabs.lmstudio")},
+        {"lmstudio", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\LM Studio\LM Studio.exe"))},
         {"vscode", new Target(code, "", code)},
         {"1c", new Target(@"C:\Program Files\1cv8\common\1cestart.exe", "", @"C:\Program Files\1cv8\common\1cestart.exe")},
-        {"brave", App("Brave")},
-        {"telegram", App("Telegram.TelegramDesktop")},
-        {"obsidian", App("md.obsidian")},
-        {"word", App("Microsoft.Office.WINWORD.EXE.15")},
-        {"excel", App("Microsoft.Office.EXCEL.EXE.15")},
+        {"brave", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"BraveSoftware\Brave-Browser\Application\brave.exe"))},
+        {"telegram", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Telegram Desktop\Telegram.exe"))},
+        {"obsidian", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Obsidian\Obsidian.exe"))},
+        {"word", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Microsoft Office\root\Office16\WINWORD.EXE"))},
+        {"excel", Native(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Microsoft Office\root\Office16\EXCEL.EXE"))},
         {"claude", App("Claude_pzs8sxrjxfjjc!Claude")},
         {"unity", App("UnityTechnologies.UnityHub_2vrhnee42bhxm!UnityHub")},
         {"rustdesk", new Target(@"C:\Program Files\RustDesk\RustDesk.exe", "", @"C:\Program Files\RustDesk\RustDesk.exe")},
@@ -47,21 +51,38 @@ static class Commands {
         {"calc", new Target(Path.Combine(Environment.SystemDirectory,"calc.exe"),"",Path.Combine(Environment.SystemDirectory,"calc.exe"))}
     };
     public static readonly string Names = String.Join(", ", Targets.Keys);
-    public static bool Execute(string name, bool dry, out string report) {
+    public static bool Execute(string name, bool dry, out string report, bool keepFocus=false) {
         name = (name ?? "").Trim();
         if (name == "" || name.Equals("list",StringComparison.OrdinalIgnoreCase)) { report = Names + ", shutdown, exit"; return true; }
         Target t;
-        if (!Targets.TryGetValue(name,out t)) { report = "Unknown command. Try list."; return false; }
+                if (!Targets.TryGetValue(name,out t)) {
+            var discovered=AppCatalog.Exact(name);
+            if(discovered==null){report="No matching app. Type a name and press Tab.";return false;}
+            if(dry){report=discovered.Exe??("Windows app: "+discovered.Package);return true;}
+            try{if(AppCatalog.Launch(discovered,keepFocus)){History.Record(discovered.Name);report="";return true;}}
+            catch(Exception){}
+            report="Could not open "+discovered.Name+".";return false;
+        }
         if (!(File.Exists(t.Required) || Directory.Exists(t.Required)) || !File.Exists(t.File)) {
             report = "Application or folder not found."; return false;
         }
         if (dry) { report = t.File + " " + t.Args; return true; }
         try {
-            var si=new ProcessStartInfo(t.File,t.Args){UseShellExecute=true};
-            if(t.Working!=null)si.WorkingDirectory=t.Working;
-            using(Process p=Process.Start(si)){}
+            if(!OpenNative(t.File,t.Args,t.Working,keepFocus)){report="Could not open "+name+".";return false;}
             History.Record(name.ToLowerInvariant()); report = ""; return true;
         } catch (Exception) { report = "Could not open " + name + "."; return false; }
+    }
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, EntryPoint="ShellExecuteW")]
+    static extern IntPtr ExecuteShell(IntPtr window,string verb,string file,string args,string directory,int show);
+    internal static bool OpenNative(string file,string args,string working,bool keepFocus){
+        if(keepFocus){
+            // SW_SHOWNOACTIVATE is advisory; some apps activate themselves later.
+            return ExecuteShell(IntPtr.Zero,"open",file,args,working,4).ToInt64()>32;
+        }
+        var si=new ProcessStartInfo(file,args){UseShellExecute=true};
+        if(working!=null)si.WorkingDirectory=working;
+        using(Process p=Process.Start(si)){}
+        return true;
     }
     public static bool PowerOff(out string report) {
         try {
@@ -81,7 +102,9 @@ static class Commands {
 }
 
 static class Cli {
-    public static int Main(string[] args) {
+    [STAThread] public static int Main(string[] args) {
+        if(args.Length>0&&args[0]!="--self-test"&&args[0]!="--history"&&args[0]!="--recent")AppCatalog.RefreshNow();
+        if(args.Length==1&&args[0]=="--apps"){foreach(var e in AppCatalog.All())Console.WriteLine(e.Name);return 0;}
         if(args.Length==1 && args[0]=="--recent"){foreach(var s in History.LastCommands())Console.WriteLine("run "+s);return 0;}
         if(args.Length==1 && args[0]=="--history"){foreach(var e in History.Read()) Console.WriteLine(e.Name+" "+e.Count); return 0;}
         if(args.Length==1 && args[0]=="--self-test")return History.Test() ? 0 : 1;
@@ -120,7 +143,7 @@ static class History {
         if(!File.Exists(file))return result;
         foreach(var line in File.ReadLines(file).Take(32)){
             var v=line.Split('\t'); int n; long t;
-            if(v.Length==3&&names.Contains(v[0])&&Int32.TryParse(v[1],out n)&&n>0&&Int64.TryParse(v[2],out t))
+            if(v.Length==3&&AppCatalog.SafeName(v[0])&&Int32.TryParse(v[1],out n)&&n>0&&Int64.TryParse(v[2],out t))
                 result.Add(new Entry{Name=v[0],Count=n,Last=t});
         }
         return result;
@@ -133,13 +156,13 @@ static class History {
     }
     static readonly string chronological=Path.Combine(store,"command-history.txt");
     static List<string> LastCore(List<Entry> fallback){
-        if(File.Exists(chronological))return File.ReadLines(chronological).Take(10).Where(n=>names.Contains(n)).ToList();
+        if(File.Exists(chronological))return File.ReadLines(chronological).Take(10).Where(n=>AppCatalog.SafeName(n)).ToList();
         return fallback.OrderByDescending(e=>e.Last).Select(e=>e.Name).Take(10).ToList();
     }
     internal static List<string> LastCommands(){return Locked(()=>LastCore(ReadCore()),new List<string>());}
     static List<string> Push(IEnumerable<string> items,string name){return new[]{name}.Concat(items).Take(10).ToList();}
     internal static void Record(string name){
-        if(!names.Contains(name))return;
+        if(!AppCatalog.SafeName(name))return;
         Locked(delegate {
             var items=ReadCore();var last=Push(LastCore(items),name);Apply(items,name,DateTime.UtcNow.Ticks);
             Directory.CreateDirectory(store);
@@ -165,7 +188,12 @@ static class History {
         if(String.IsNullOrWhiteSpace(typed))return null;
         typed=typed.ToLowerInvariant();
         string prefix=typed.StartsWith("run ",StringComparison.Ordinal)?"run ":"";
-        return names.Concat(new[]{"list","shutdown","exit"}).Select(n=>prefix+n).FirstOrDefault(c=>c.Length>typed.Length&&c.StartsWith(typed,StringComparison.Ordinal));
+        var existing=names.Concat(new[]{"list","shutdown","exit"}).Select(n=>prefix+n).FirstOrDefault(c=>c.Length>typed.Length&&c.StartsWith(typed,StringComparison.Ordinal));
+        if(existing!=null)return existing;
+        var query=typed.Substring(prefix.Length).Trim();
+        if(query.Length<2||AppCatalog.Exact(query)!=null)return null;
+        var found=AppCatalog.Match(query);
+        return found==null?null:prefix+found.Name;
     }
     internal static bool Test(){
         var a=new List<Entry>();Apply(a,"hermes",1);Apply(a,"hermes",2);Apply(a,"chatgpt",3);
@@ -186,6 +214,29 @@ sealed class Palette : Window {
     [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size,Stamp; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput data);
+    DispatcherTimer focusTimer;
+    static uint InputStamp(){
+        var data=new LastInput{Size=(uint)Marshal.SizeOf(typeof(LastInput))};
+        return GetLastInputInfo(ref data)?data.Stamp:0;
+    }
+    void StopFocusReturn(){if(focusTimer!=null){focusTimer.Stop();focusTimer=null;}}
+    void KeepInputFocus(uint snapshot){
+        StopFocusReturn();
+        if(IsActive){input.Focus();Keyboard.Focus(input);}
+        if(snapshot==0||native==null)return;
+        var clock=Stopwatch.StartNew();
+        var guard=new DispatcherTimer(DispatcherPriority.Input,Dispatcher){Interval=TimeSpan.FromMilliseconds(75)};
+        focusTimer=guard;
+        guard.Tick+=delegate{
+            if(!IsVisible||clock.ElapsedMilliseconds>1100||InputStamp()!=snapshot){guard.Stop();if(focusTimer==guard)focusTimer=null;return;}
+            if(GetForegroundWindow()!=native.Handle){SetForegroundWindow(native.Handle);}
+            if(GetForegroundWindow()==native.Handle&&!input.IsKeyboardFocused){input.Focus();Keyboard.Focus(input);}
+        };
+        guard.Start();
+    }
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     static readonly FontFamily UiFont=LoadFont();
     static FontFamily LoadFont(){
@@ -250,7 +301,7 @@ sealed class Palette : Window {
         input.FontSize=15;input.Foreground=ColorOf("#FFF8F8F8");input.Background=Brushes.Transparent;input.CaretBrush=Brushes.White;
         input.BorderThickness=new Thickness(0);input.Padding=new Thickness(0);input.VerticalContentAlignment=VerticalAlignment.Center;
         input.MaxLength=110;AutomationProperties.SetName(input,"Command");
-        placeholder.Text="Type a command\u2026";placeholder.Foreground=ColorOf("#FFC8C8C8");placeholder.FontSize=15;
+        placeholder.Text="Type an app name\u2026";placeholder.Foreground=ColorOf("#FFC8C8C8");placeholder.FontSize=15;
         placeholder.VerticalAlignment=VerticalAlignment.Center;placeholder.Margin=new Thickness(2,0,0,0);placeholder.IsHitTestVisible=false;
         editor.Children.Add(input);editor.Children.Add(placeholder);row.Children.Add(editor);
         var dot=new Ellipse{Width=9,Height=9,Fill=Brushes.White,HorizontalAlignment=HorizontalAlignment.Center};
@@ -292,6 +343,7 @@ sealed class Palette : Window {
             }
             tray.Text="RunBar | "+hotkey;
         };
+        IsVisibleChanged+=delegate{if(!IsVisible)StopFocusReturn();};
         Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(!closing){e.Cancel=true;Hide();}};
         Closed+=delegate{if(registered&&native!=null)UnregisterHotKey(native.Handle,HotkeyId);tray.Dispose();if(ownIcon!=null)ownIcon.Dispose();Application.Current.Shutdown();};
     }
@@ -362,7 +414,7 @@ sealed class Palette : Window {
         slide.BeginAnimation(TranslateTransform.YProperty,Motion(-4,0,135));
     }
     void RefreshHint(){
-        placeholder.Text="Type a command\u2026";placeholder.Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        placeholder.Text="Type an app name\u2026";placeholder.Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
         bool wasShown=suggestion.Visibility==Visibility.Visible;candidate=History.Suggest(input.Text);ghost.Text=candidate??"";
         suggestion.Visibility=candidate==null?Visibility.Collapsed:Visibility.Visible;
         if(candidate!=null&&!wasShown&&SystemParameters.ClientAreaAnimation)suggestion.BeginAnimation(UIElement.OpacityProperty,Motion(0.45,1,100));
@@ -385,12 +437,13 @@ sealed class Palette : Window {
         }
         if(String.IsNullOrEmpty(name)||name.Equals("list",StringComparison.OrdinalIgnoreCase)){
             MessageBox.Show(this,"Commands: "+Commands.Names+"\n\nshutdown  —  turn off the PC after confirmation\nexit  —  hide RunBar","RunBar commands",MessageBoxButton.OK,MessageBoxImage.None);
-            Status("Type a command\u2026");return;
+            Status("Type an app name\u2026");return;
         }
-        string msg;bool ok=Commands.Execute(name,false,out msg);
+        uint stamp=InputStamp();bool keep=IsActive;
+        string msg;bool ok=Commands.Execute(name,false,out msg,keep);
         if(!ok||msg.Length!=0){Status(msg);return;}
         historyIndex=-1;draft="";input.Clear();RefreshHint();
-        var updated=History.Read();Fill(recent,History.Order(updated,false),false);Fill(frequent,History.Quick(updated),true);
+        var updated=History.Read();Fill(recent,History.Order(updated,false),false);Fill(frequent,History.Quick(updated),true);if(keep)KeepInputFocus(stamp);
     }
     void Status(string message){
         input.Clear();placeholder.Text=message;placeholder.Visibility=Visibility.Visible;input.Focus();
@@ -398,10 +451,11 @@ sealed class Palette : Window {
     IntPtr Hook(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled){
         if(msg==WmHotkey&&wParam.ToInt32()==HotkeyId){handled=true;if(IsVisible)Hide();else Reveal();}return IntPtr.Zero;
     }
-    public void Arm(){
+    void RefreshApps(){AppCatalog.Queue(delegate{if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(new Action(RefreshHint));});}
+    public void Arm(){RefreshApps();
         var h=new WindowInteropHelper(this).EnsureHandle();
     }
-    public void Reveal(){
+    public void Reveal(){RefreshApps();
         var e=History.Read();
         Fill(recent,History.Order(e,false),false);Fill(frequent,History.Quick(e),true);
         historyIndex=-1;draft="";input.Clear();RefreshHint();

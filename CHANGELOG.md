@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Discover desktop and packaged apps from the Windows Start menu and complete their names with Tab.
+- Open apps without closing the palette, and keep keyboard focus for consecutive launches.
+- Fix direct launch routing for common desktop apps, including LM Studio and Hermes.
+- Keep app history local; no desktop screenshots or private app inventory are bundled.
+
 ## 0.1.0
 
 - First public Windows x64 release: a compact monochrome command palette.

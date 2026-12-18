@@ -9,15 +9,15 @@ $csc = Join-Path $fw 'csc.exe'
 if (!(Test-Path -LiteralPath $csc)) { throw 'A Windows x64 .NET Framework installation is required.' }
 $out = Join-Path $root 'dist\RunBar'
 New-Item -Path $out,(Join-Path $out 'fonts') -ItemType Directory -Force | Out-Null
-$refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Xaml.dll')
+$refs = @('/reference:Microsoft.CSharp.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Xaml.dll')
 foreach ($name in @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll')) {
     $refs += '/reference:' + (Join-Path $fw "WPF\$name")
 }
 $gui = Join-Path $out 'RunBar.exe'
 $cli = Join-Path $out 'run.exe'
-& $csc /nologo /optimize+ /platform:x64 /target:winexe /main:Gui "/out:$gui" "/win32manifest:$manifest" "/win32icon:$icon" @refs $src
+& $csc /nologo /optimize+ /platform:x64 /target:winexe /main:Gui "/out:$gui" "/win32manifest:$manifest" "/win32icon:$icon" @refs $src (Join-Path $root 'src\AppCatalog.cs')
 if ($LASTEXITCODE) { throw 'GUI compilation failed.' }
-& $csc /nologo /optimize+ /platform:x64 /target:exe /main:Cli "/out:$cli" @refs $src
+& $csc /nologo /optimize+ /platform:x64 /target:exe /main:Cli "/out:$cli" @refs $src (Join-Path $root 'src\AppCatalog.cs')
 if ($LASTEXITCODE) { throw 'CLI compilation failed.' }
 foreach ($name in @('JetBrainsMono-Regular.ttf','OFL.txt')) {
     Copy-Item -LiteralPath (Join-Path $root "assets\fonts\$name") -Destination (Join-Path $out "fonts\$name") -Force

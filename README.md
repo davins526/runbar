@@ -21,17 +21,17 @@ RunBar is a small Windows command palette for opening apps without reaching for 
 | **Esc** or `exit` | Hide the palette |
 | `shutdown` | Ask for confirmation before a normal Windows shutdown |
 
-The palette stays open after launching an app, with the command field cleared.
+RunBar finds apps by name from the Windows Start menu (supported local executable shortcuts and packaged apps). The palette stays open with a cleared field after launch and briefly restores typing focus if an app takes it, unless you interact with another window. Use Tab to complete a suggestion. The CLI can list discovered apps with run.exe --apps.
 
 **Recent** lists up to 10 distinct destinations. **Quick Access** ranks frequent commands and marks suggestions separately. The ZIP also includes `run.exe` for PowerShell: `.\run.exe list` or `.\run.exe vscode`.
 
-RunBar expects supported apps to be installed separately. App coverage may differ by install location. A launch request is not proof that the destination app is ready. Windows may show a warning for the unsigned release.
+RunBar expects supported apps to be installed separately. App discovery intentionally skips installers and shortcuts that need custom arguments. Coverage may differ by install location. A launch request is not proof that the destination app is ready. Windows may show a warning for the unsigned release.
 
 To start at sign-in, place a shortcut to `RunBar.exe --background` in your own Startup folder. Nothing is added automatically. To stop RunBar completely, choose **Exit** on its tray menu.
 
 ## Privacy and safety
 
-RunBar does not open websites for analytics, collect telemetry, capture the screen, or read Windows or browser history. It stores only known app aliases and usage data on the local machine under `%LOCALAPPDATA%\RunBar\History`. Arbitrary input is not passed to a shell. Shutdown is never added to the histories or executed without confirmation.
+RunBar does not open websites for analytics, collect telemetry, capture the screen, or read Windows or browser history. It stores only launched app aliases/names and usage data on the local machine under `%LOCALAPPDATA%\RunBar\History`. Arbitrary input is not passed to a shell. Shutdown is never added to the histories or executed without confirmation.
 
 ## Build
 
